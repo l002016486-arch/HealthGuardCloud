@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Health Guard Pro | 智能健康监测系统</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns"></script>
+    <style>
+        :root {
+            --primary: #2563eb; --bg-body: #f8fafc; --card-bg: #ffffff;
+            --hr-color: #ef4444; --spo2-color: #3b82f6; --temp-color: #f59e0b;
+            --text-main: #1e293b; --text-muted: #64748b; --danger: #ef4444; --warning-bg: #fee2e2;
+        }
+        * { box-sizing: border-box; }
+        body { font-family: -apple-system, sans-serif; background-color: var(--bg-body); margin: 0; padding-bottom: 50px; display: flex; flex-direction: column; align-items: center; }
+        header { width: 100%; padding: 1.5rem 0; text-align: center; background: var(--card-bg); border-bottom: 1px solid #e2e8f0; }
+        .status-pill { display: inline-flex; align-items: center; padding: 6px 16px; border-radius: 99px; background: #f1f5f9; font-size: 0.85rem; font-weight: 600; }
+        .status-pill.online { background: #d1fae5; color: #065f46; border: 1px solid #34d399; }
+
+        /* 修复：设置面板网格布局，确保不溢出 */
+        .settings-panel { width: 95%; max-width: 1100px; margin: 20px auto; background: var(--card-bg); border-radius: 24px; padding: 24px; border: 1px solid #e2e8f0; }
+        .settings-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+        .setting-item { min-width: 0; }
+        .setting-item label { display: block; font-size: 0.85rem; font-weight: 700; color: var(--text-muted); margin-bottom: 8px; }
+        .input-group { display: flex; gap: 8px; }
+        input { width: 100%; padding: 10px; border: 1px solid #e2e8f0; border-radius: 12px; outline: none; background: #fafafa; }
+
+        /* 实时卡片 */
+        .dashboard { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; width: 95%; max-width: 1100px; }
+        .card { background: var(--card-bg); padding: 40px 20px; border-radius: 32px; text-align: center; box-shadow: 0 10px 25px rgba(0,0,0,0.03); border: 2px solid transparent; }
+        .card.abnormal { background-color: var(--warning-bg); border-color: var(--danger); animation: pulse 2s infinite; }
+        @keyframes pulse { 0% { box-shadow: 0 0 0 0px rgba(239, 68, 68, 0.4); } 70% { box-shadow: 0 0 0 20px rgba(239, 68, 68, 0); } 100% { box-shadow: 0 0 0 0px rgba(239, 68, 68, 0); } }
+        .card-value { font-size: 4rem; font-weight: 800; margin: 5px 0; color: var(--text-main); }
+        .card-label { font-size: 0.85rem; font-weight: 700; color: var(--text-muted); }
+        
+        /* 图表：修复底部时间遮挡 */
+        .charts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; width: 95%; max-width: 1100px; margin: 25px 0; }
+        .chart-box { background: white; border-radius: 28px; padding: 25px 25px 35px 25px; border: 1px solid #e2e8f0; height: 350px; }
+        
+        /* 历史记录按钮 */
+        .history-section { width: 95%; max-width: 1100px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+        .history-card { background: white; border-radius: 20px; border: 1px solid #e2e8f0; padding: 20px 25px; display: flex; justify-content: space-between; align-items: center; }
+        .btn-circle { width: 36px; height: 36px; border-radius: 50%; background: #f1f5f9; display: flex; align-items: center; justify-content: center; cursor: pointer; border: 1px solid #e2e8f0; color: var(--primary); font-weight: bold; }
+
+        /* 弹窗样式 */
+        .modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.4); backdrop-filter: blur(10px); display: none; align-items: center; justify-content: center; z-index: 1000; }
+        .modal-content { background: white; width: 90%; max-width: 500px; height: 65vh; border-radius: 32px; padding: 30px; display: flex; flex-direction: column; }
+        .modal-body { flex: 1; overflow-y: auto; background: #f8fafc; border-radius: 16px; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: 15px; border-bottom: 1px solid #f1f5f9; text-align: left; }
+
+        .actions { margin: 40px 0; display: flex; gap: 20px; }
+        .btn-primary { padding: 16px 35px; border-radius: 16px; border: none; font-weight: 700; background: var(--primary); color: white; cursor: pointer; }
+        #console { font-family: monospace; font-size: 0.8rem; color: #38bdf8; background: #0f172a; padding: 20px; height: 120px; overflow-y: auto; border-radius: 12px; width: 95%; max-width: 1100px; }
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>Health Guard <span style="font-weight:300">Intelligent Cloud</span></h1>
+    <div style="margin-top: 10px;"><span id="statusPill" class="status-pill">● 蓝牙等待连接</span></div>
+</header>
+
+<div class="settings-panel">
+    <div class="settings-grid">
+        <div class="setting-item"><label>心率警报范围 (BPM)</label><div class="input-group"><input type="number" id="hrMin" value="60"><input type="number" id="hrMax" value="100"></div></div>
+        <div class="setting-item"><label>最低血氧 (%)</label><input type="number" id="spo2Min" value="94"></div>
+        <div class="setting-item"><label>体温警报范围 (°C)</label><div class="input-group"><input type="number" id="tempMin" value="34.3" step="0.1"><input type="number" id="tempMax" value="37.5" step="0.1"></div></div>
+    </div>
+</div>
+
+<div class="dashboard">
+    <div class="card" id="hrCard"><div class="card-label" style="color:var(--hr-color)">心率 / HEART RATE</div><div class="card-value" id="hrVal">--</div><div>BPM</div></div>
+    <div class="card" id="spo2Card"><div class="card-label" style="color:var(--spo2-color)">血氧 / SPO2</div><div class="card-value" id="spo2Val">--</div><div>%</div></div>
+    <div class="card" id="tempCard"><div class="card-label" style="color:var(--temp-color)">体温 / TEMPERATURE</div><div class="card-value" id="tempVal">--</div><div>°C</div></div>
+    <div class="card"><div class="card-label">设备位置 / LOCATION</div><div style="font-size: 1.6rem; font-weight: 800; margin: 25px 0; color: var(--primary);">福建省 漳州市</div><div style="font-size: 0.75rem; color: var(--text-muted);">演示适配模式</div></div>
+</div>
+
+<div class="charts-grid">
+    <div class="chart-box"><h4>心率实时趋势</h4><canvas id="chartHR"></canvas></div>
+    <div class="chart-box"><h4>血氧饱和度趋势</h4><canvas id="chartSPO2"></canvas></div>
+    <div class="chart-box"><h4>体温变化曲线</h4><canvas id="chartTemp"></canvas></div>
+</div>
+
+<div class="history-section">
+    <div class="history-card"><h4>💓 心率历史记录</h4><div class="btn-circle" onclick="openModal('hrModal')">i</div></div>
+    <div class="history-card"><h4>💧 血氧历史记录</h4><div class="btn-circle" onclick="openModal('spo2Modal')">i</div></div>
+    <div class="history-card"><h4>🌡️ 体温历史记录</h4><div class="btn-circle" onclick="openModal('tempModal')">i</div></div>
+</div>
+
+<div class="actions">
+    <button id="connectBtn" class="btn-primary">连接硬件终端</button>
+    <button id="disconnectBtn" style="display:none; color:red; background:white; border:1px solid red; border-radius:16px; padding:16px 35px; font-weight:700; cursor:pointer;" onclick="location.reload()">重新连接</button>
+    <button style="background:white; border:1px solid #ddd; border-radius:16px; padding:16px 35px; cursor:pointer;" onclick="openModal('debugModal')">查看日志</button>
+</div>
+
+<div id="hrModal" class="modal" onclick="closeMe(event, 'hrModal')"><div class="modal-content"><h3>心率历史数据</h3><div class="modal-body"><table><thead><tr><th>时间</th><th>数值</th></tr></thead><tbody id="hrTable"></tbody></table></div></div></div>
+<div id="spo2Modal" class="modal" onclick="closeMe(event, 'spo2Modal')"><div class="modal-content"><h3>血氧历史数据</h3><div class="modal-body"><table><thead><tr><th>时间</th><th>数值</th></tr></thead><tbody id="spo2Table"></tbody></table></div></div></div>
+<div id="tempModal" class="modal" onclick="closeMe(event, 'tempModal')"><div class="modal-content"><h3>体温历史数据</h3><div class="modal-body"><table><thead><tr><th>时间</th><th>数值</th></tr></thead><tbody id="tempTable"></tbody></table></div></div></div>
+<div id="debugModal" class="modal" onclick="closeMe(event, 'debugModal')"><div class="modal-content"><h3>通讯日志</h3><div class="modal-body" style="background:#0f172a;"><div id="console"></div></div></div></div>
+
+<script>
+    const SERVICE_UUID = '0000ffe0-0000-1000-8000-00805f9b34fb';
+    const CHAR_UUID    = '0000ffe1-0000-1000-8000-00805f9b34fb';
+
+    let bluetoothDevice = null, decoder = new TextDecoder('utf-8'), buffer = "";
+    let charts = { hr: null, spo2: null, temp: null };
+    const dataBuf = { hr: [], spo2: [], temp: [] };
+
+    function openModal(id) { document.getElementById(id).style.display = 'flex'; }
+    function closeModal(id) { document.getElementById(id).style.display = 'none'; }
+    function closeMe(e, id) { if(e.target.className === 'modal') closeModal(id); }
+
+    async function syncToDatabase(hr, spo2, temp) {
+        if (hr === "--") return;
+        try {
+            await fetch('http://127.0.0.1:5000/api/upload', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ hr: parseInt(hr), spo2: parseInt(spo2), temp: parseFloat(temp) })
+            });
+        } catch (e) { /* 静默失败，不干扰UI */ }
+    }
+
+    function initCharts() {
+        const base = { 
+            responsive: true, maintainAspectRatio: false, layout: { padding: { bottom: 15 } },
+            scales: { x: { type: 'time', time: { unit: 'second' }, ticks: { maxRotation: 45, minRotation: 45, autoSkip: true, maxTicksLimit: 8 } } }, 
+            plugins: { legend: { display: false } } 
+        };
+        charts.hr = new Chart(document.getElementById('chartHR'), { type: 'line', data: { datasets: [{ data: [], borderColor: '#ef4444', tension: 0.4, pointRadius: 0 }] }, options: { ...base, scales: { ...base.scales, y: { min: 40, max: 180 } } } });
+        charts.spo2 = new Chart(document.getElementById('chartSPO2'), { type: 'line', data: { datasets: [{ data: [], borderColor: '#3b82f6', tension: 0.4, pointRadius: 0 }] }, options: { ...base, scales: { ...base.scales, y: { min: 85, max: 100 } } } });
+        charts.temp = new Chart(document.getElementById('chartTemp'), { type: 'line', data: { datasets: [{ data: [], borderColor: '#f59e0b', tension: 0.4, pointRadius: 0 }] }, options: { ...base, scales: { ...base.scales, y: { min: 20, max: 45 } } } });
+    }
+
+    document.getElementById('connectBtn').onclick = async () => {
+        try {
+            bluetoothDevice = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE_UUID] }] });
+            // 严禁自动刷新，防止闪退
+            bluetoothDevice.addEventListener('gattserverdisconnected', () => {
+                document.getElementById('statusPill').innerText = "● 物理连接已断开";
+                document.getElementById('statusPill').style.color = "red";
+            });
+            const server = await bluetoothDevice.gatt.connect();
+            const service = await server.getPrimaryService(SERVICE_UUID);
+            const characteristic = await service.getCharacteristic(CHAR_UUID);
+            await characteristic.startNotifications();
+            characteristic.addEventListener('characteristicvaluechanged', (e) => {
+                let chunk = decoder.decode(e.target.value);
+                buffer += chunk;
+                if (buffer.indexOf('\n') !== -1) {
+                    let lines = buffer.split(/\r?\n/);
+                    buffer = lines.pop();
+                    lines.forEach(line => { if (line.trim().length > 3) processData(line); });
+                }
+            });
+            document.getElementById('statusPill').innerText = "● 数据云端同步中";
+            document.getElementById('statusPill').classList.add('online');
+            document.getElementById('connectBtn').style.display = 'none';
+            document.getElementById('disconnectBtn').style.display = 'inline-block';
+            initCharts();
+        } catch (e) { console.error(e); }
+    };
+
+    function processData(str) {
+        const now = new Date(); const tStr = now.toLocaleTimeString();
+        // 鲁棒性正则：支持空格、支持负号
+        const h = str.match(/H\s*=\s*([-\d.]+)/);
+        const s = str.match(/S\s*=\s*([-\d.]+)/);
+        const t = str.match(/T\s*=\s*([-\d.]+)/);
+        if (h && s && t) {
+            const hv = Math.round(parseFloat(h[1])), sv = Math.round(parseFloat(s[1])), tv = parseFloat(t[1]).toFixed(1);
+            document.getElementById('hrVal').innerText = hv;
+            document.getElementById('spo2Val').innerText = sv;
+            document.getElementById('tempVal').innerText = tv;
+            updateUI('hr', hv, now, tStr); updateUI('spo2', sv, now, tStr); updateUI('temp', tv, now, tStr);
+            syncToDatabase(hv, sv, tv);
+        }
+        log(str);
+    }
+
+    function updateUI(type, val, time, tStr) {
+        dataBuf[type].push({ x: time, y: val });
+        if (dataBuf[type].length > 50) dataBuf[type].shift();
+        if (charts[type]) { charts[type].data.datasets[0].data = dataBuf[type]; charts[type].update('none'); }
+        const tbody = document.getElementById(type + 'Table');
+        tbody.insertAdjacentHTML('afterbegin', `<tr><td>${tStr}</td><td>${val}</td></tr>`);
+        if (tbody.children.length > 10) tbody.lastElementChild.remove();
+        alertCheck(type, val);
+    }
+
+    function alertCheck(type, val) {
+        const min = parseFloat(document.getElementById(type + 'Min')?.value || 0), max = parseFloat(document.getElementById(type + 'Max')?.value || 999);
+        const card = document.getElementById(type + 'Card');
+        if (val < min || (type !== 'spo2' && val > max)) card.classList.add('abnormal'); else card.classList.remove('abnormal');
+    }
+
+    function log(m) { const d = document.createElement('div'); d.innerText = `[${new Date().toLocaleTimeString()}] ← ${m}`; document.getElementById('console').prepend(d); }
+</script>
+</body>
+</html>
